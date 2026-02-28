@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>🌿 Hệ thống giám sát sức khỏe bệnh nhân</title>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+  <style>
+    body {font-family: "Segoe UI", sans-serif; background: linear-gradient(to right, #e6f2ff, #ffffff); margin:0;}
+    header {background: #2a7de1; color:white; text-align:center; padding:1rem; font-size:1.4rem;}
+
+    /* Bố cục 2 cột cân nhau bằng CSS Grid */
+    main {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(350px, 1fr));
+      gap: 1.5rem;
+      padding: 1.5rem;
+      align-items: stretch; /* kéo các panel cao đều nhau */
+    }
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background:white; border-radius:10px; padding:1.2rem;
+      box-shadow:0 4px 10px rgba(0,0,0,0.1);
+      height:100%;
+      display:flex; flex-direction:column;
+    }
+
+    h2 {color:#2a7de1; margin-top:0;}
+    .data-box {background:#f4f8ff; padding:1rem; border-radius:8px; font-size:1.2rem;}
+    .alert {color:red; font-weight:bold; margin-top:0.5rem;}
+    input,button,textarea {width:100%; padding:0.6rem; border-radius:6px; border:1px solid #ccc; margin-top:0.5rem; font-family:inherit;}
+    button {background:#2a7de1; color:white; border:none; cursor:pointer;}
+    button:hover {background:#1f5cb8;}
+    ul {max-height:180px; overflow-y:auto; padding-left:1rem;}
+    li {border-bottom:1px solid #ddd; padding:5px 0;}
+
+    /* Khu chat chiếm phần còn lại để 2 panel cao đều */
+    #chatBox {
+      border:1px solid #ccc; border-radius:10px; background:#fafafa;
+      flex:1; min-height:260px; max-height:60vh; overflow-y:auto; padding:1rem;
+    }
+    .msg {margin:8px 0; padding:8px 12px; border-radius:10px; max-width:75%; white-space:pre-wrap;}
+    .user {background:#2a7de1; color:white; margin-left:auto;}
+    .ai {background:#e0e0e0; color:black; margin-right:auto;}
+    .suggestions {display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.5rem;}
+    .suggestion-btn {background:#e6f2ff; border:1px solid #2a7de1; color:#2a7de1; padding:0.4rem 0.8rem; border-radius:6px; cursor:pointer; font-size:0.9rem;}
+    .suggestion-btn:hover {background:#2a7de1; color:white;}
+    .row {display:flex; gap:0.6rem; align-items:flex-end;}
+    .row > * {flex:1;}
+  </style>
+</head>
+<body>
+  <header>🌿 Hệ thống giám sát sức khỏe bệnh nhân</header>
+
+  <main>
+    <!-- Giám sát -->
+    <div class="panel">
+      <h2>📊 Thông số hiện tại</h2>
+
+      <div class="data-box" style="margin-top:0.8rem;">
+        <p>❤️ Nhịp tim: <span id="heartRate">--</span> bpm</p>
+        <p>🫁 SpO₂: <span id="spo2">--</span> %</p>
+      </div>
+      <p id="alert" class="alert"></p>
+      <div id="advice" style="margin-top:1rem;font-weight:500;"></div>
+
+      <h3>🩺 Lưu hồ sơ bệnh nhân</h3>
+      <input id="patientName" placeholder="Nhập tên bệnh nhân">
+      <button onclick="saveRecord()">💾 Lưu hồ sơ</button>
+      <button onclick="showReport()">📋 Xem báo cáo</button>
+      <ul id="records"></ul>
+    </div>
+
+    <!-- Chatbot -->
+    <div class="panel">
+      <h2>💬 Bác sĩ ảo tư vấn sức khỏe</h2>
+      <div id="chatBox"></div>
+      <textarea id="userInput" placeholder="Nhập câu hỏi..."></textarea>
+      <div class="row">
+        <div id="suggestions" class="suggestions"></div>
+        <button style="flex:0 0 180px" onclick="pasteCurrent()">📎 Dán số đo hiện tại</button>
+      </div>
+      <button onclick="sendMessage()">Gửi</button>
+    </div>
+  </main>
+
+  <!-- Popup báo cáo -->
+  <div id="popup" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);justify-content:center;align-items:center;">
+    <div style="background:white;border-radius:10px;padding:1.5rem;width:80%;max-height:80%;overflow:auto;">
+      <h3>📋 Báo cáo hệ thống</h3>
+      <table border="1" cellpadding="6" cellspacing="0" width="100%" style="border-collapse:collapse;">
+        <thead><tr style="background:#2a7de1;color:white;"><th>Thời gian</th><th>Tên</th><th>Nhịp tim</th><th>SpO₂</th></tr></thead>
+        <tbody id="reportBody"></tbody>
+      </table>
+      <div style="text-align:center;margin-top:1rem;"><button onclick="closePopup()">Đóng</button></div>
+    </div>
+  </div>
+
+  <script>
+    // ==== Firebase ====
+    const firebaseConfig = {
+      apiKey: "AIzaSyAnZlmrchy4PhohbIzkrpfaN1OuzYKPu-M",
+      authDomain: "giamsatsuckhoeai.firebaseapp.com",
+      databaseURL: "https://giamsatsuckhoeai-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "giamsatsuckhoeai",
+      storageBucket: "giamsatsuckhoeai.appspot.com",
+      messagingSenderId: "77035191383",
+      appId: "1:77035191383:web:04e77109ef0bc3f8f4f712"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    const heartEl = document.getElementById("heartRate");
+    const spo2El = document.getElementById("spo2");
+    const adviceEl = document.getElementById("advice");
+
+    let heartRate = 0, spo2 = 0;
+
+    // Biến global cho chatbot (TRÁNH đụng id DOM)
+    window.hr = 0;
+    window.sp = 0;
+
+    // Lắng nghe mặc định từ /HeartRate và /SpO2
+    db.ref("/HeartRate").on("value", s => { heartRate = s.val(); updateDisplay(); });
+    db.ref("/SpO2").on("value", s => { spo2 = s.val(); updateDisplay(); });
+
+    function getHealthAdvice(hr, sp) {
+      let msg = "";
+      if (hr > 0) {
+        if (hr < 50) msg += "Nhịp tim quá thấp (<50 bpm) – cần kiểm tra y tế. ";
+        else if (hr < 60) msg += "Nhịp tim hơi thấp (50–59 bpm), có thể do nghỉ ngơi/thể lực tốt. ";
+        else if (hr <= 100) msg += "Nhịp tim bình thường (60–100 bpm). ";
+        else if (hr <= 120) msg += "Nhịp tim cao nhẹ (100–120 bpm) – nên nghỉ ngơi, uống nước. ";
+        else msg += "Nhịp tim cao (>120 bpm) – cần đi khám nếu kéo dài. ";
+      }
+      if (sp > 0) {
+        if (sp >= 97 && sp <= 99) msg += "SpO₂ rất tốt (97–99%). ";
+        else if (sp >= 95 && sp <= 96) msg += "SpO₂ bình thường (95–96%). ";
+        else if (sp >= 90 && sp <= 94) msg += "SpO₂ thấp nhẹ (90–94%) – thở sâu và theo dõi. ";
+        else if (sp < 90) msg += "⚠️ SpO₂ <90% — tình trạng cấp cứu, cần đến bệnh viện ngay. ";
+      }
+      return msg.trim();
+    }
+
+    function updateDisplay() {
+      heartEl.innerText = (heartRate && !isNaN(heartRate)) ? Number(heartRate).toFixed(1) : "--";
+      spo2El.innerText  = (spo2 && !isNaN(spo2)) ? Number(spo2).toFixed(1)   : "--";
+
+      // Xuất số đo thực cho chatbot
+      window.hr = Number(heartRate) || 0;
+      window.sp = Number(spo2) || 0;
+
+      adviceEl.innerHTML = "🩺 " + getHealthAdvice(heartRate, spo2);
+      updateSuggestions(); // từ chatbot
+    }
+
+    // --- Lưu hồ sơ ---
+    function saveRecord() {
+      const name = document.getElementById("patientName").value.trim();
+      if (!name) return alert("Nhập tên bệnh nhân!");
+      const rec = {
+        name,
+        heartRate: window.hr,
+        spo2: window.sp,
+        time: new Date().toLocaleString()
+      };
+      db.ref("records").push(rec);
+      const li = document.createElement("li");
+      li.textContent = `${rec.time} - ${rec.name} - Nhịp tim: ${rec.heartRate} bpm - SpO₂: ${rec.spo2}%`;
+      document.getElementById("records").appendChild(li);
+    }
+
+    // --- Báo cáo ---
+    function showReport() {
+      const popup = document.getElementById("popup");
+      const body = document.getElementById("reportBody");
+      body.innerHTML = "";
+      db.ref("records").once("value", snap => {
+        snap.forEach(c => {
+          const r = c.val();
+          const row = `<tr><td>${r.time}</td><td>${r.name}</td><td>${r.heartRate}</td><td>${r.spo2}</td></tr>`;
+          body.innerHTML += row;
+        });
+      });
+      popup.style.display = "flex";
+    }
+    function closePopup() { document.getElementById("popup").style.display = "none"; }
+  </script>
+
+  <!-- === BÁC SĨ ẢO 2.0: Rule-based + Fuzzy + Mini-TFIDF (không cần huấn luyện) === -->
+  <script>
+    const chatBox = document.getElementById("chatBox");
+    const input = document.getElementById("userInput");
+    const suggestionsEl = document.getElementById("suggestions");
+
+    let memory = [];
+    let context = { topic: "", patientAge: null, patientGender: null, symptoms: [], history: [], currentCondition: null };
+
+    /* ---------- Utility ---------- */
+    function norm(text){ return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim(); }
+    function tokensOf(text){ return norm(text).split(/\s+/).filter(Boolean); }
+    function rand(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+    function clamp(n,a,b){ return Math.max(a, Math.min(b, n)); }
+
+    function lev(a,b){
+      const m=a.length, n=b.length;
+      const dp=Array.from({length:m+1},(_,i)=>Array(n+1).fill(0));
+      for(let i=0;i<=m;i++) dp[i][0]=i;
+      for(let j=0;j<=n;j++) dp[0][j]=j;
+      for(let i=1;i<=m;i++){
+        for(let j=1;j<=n;j++){
+          const c = a[i-1]===b[j-1]?0:1;
+          dp[i][j]=Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+c);
+        }
+      }
+      return dp[m][n];
+    }
+    function fuzzyIncludes(word, cand){
+      const a = norm(word), b = norm(cand);
+      if (a.includes(b) || b.includes(a)) return true;
+      if (Math.abs(a.length-b.length) > 2) return false;
+      return lev(a,b) <= 2;
+    }
+
+    /* ---------- Clinical helpers ---------- */
+    function analyzeVitals(hr, sp){
+      if (!(hr>0) && !(sp>0)) return { level: "info", lines: ["Chưa có dữ liệu nhịp tim/SpO₂ để phân tích."] };
+
+      const lines = [];
+      let level = "info"; // info → caution → urgent → emergency
+
+      if (hr>0){
+        if (hr<50){ lines.push("Nhịp tim thấp (<50 bpm) — nên kiểm tra y tế sớm."); level = "urgent"; }
+        else if (hr<60){ lines.push("Nhịp tim hơi thấp (50–59 bpm), có thể do nghỉ ngơi/thể lực tốt."); }
+        else if (hr<=100){ lines.push("Nhịp tim trong giới hạn bình thường (60–100 bpm)."); }
+        else if (hr<=120){ lines.push("Nhịp tim cao nhẹ (100–120 bpm) — thử nghỉ, thở chậm, uống nước."); level = level==="info"?"caution":level; }
+        else { lines.push("Nhịp tim >120 bpm — nếu kéo dài/kèm đau ngực, cần đi khám."); level = "urgent"; }
+      }
+
+      if (sp>0){
+        if (sp>=97 && sp<=99){ lines.push("SpO₂ rất tốt (97–99%)."); }
+        else if (sp>=95 && sp<=96){ lines.push("SpO₂ bình thường (95–96%). Hãy tiếp tục theo dõi."); }
+        else if (sp>=90 && sp<=94){ lines.push("SpO₂ thấp nhẹ (90–94%) — thở sâu, kiểm tra tư thế/máy đo, theo dõi thêm."); level = level==="info"?"caution":level; }
+        else if (sp<90){ lines.push("⚠️ SpO₂ <90% — tình trạng cấp, cần đến bệnh viện ngay."); level = "emergency"; }
+      }
+
+      return { level, lines };
+    }
+
+    function triageAdvice(level){
+      const map = {
+        info: [
+          "Tình trạng ổn. Bạn cứ tiếp tục theo dõi định kỳ.",
+          "Hiện chưa có dấu hiệu đáng lo. Duy trì uống nước, ngủ đủ."
+        ],
+        caution: [
+          "Nên nghỉ ngơi, theo dõi lại sau 5–10 phút và ghi nhận số đo.",
+          "Nếu chóng mặt/khó thở, hãy ngồi thẳng, thở chậm bằng bụng và theo dõi sát."
+        ],
+        urgent: [
+          "Hãy trao đổi với nhân viên y tế sớm, đặc biệt nếu triệu chứng kéo dài.",
+          "Chuẩn bị thông tin số đo gần đây để trình bày khi đi khám."
+        ],
+        emergency: [
+          "Gọi 115 hoặc đến cơ sở y tế gần nhất ngay lập tức.",
+          "Không tự lái xe; nhờ người hỗ trợ và mang theo hồ sơ bệnh."
+        ]
+      };
+      return rand(map[level] || map.info);
+    }
+
+    // Mini BMI (parse “70kg 170cm/1m70”)
+    function extractBMI(q){
+      const t = norm(q);
+      const m = t.match(/(\d+(?:\.\d+)?)\s*(kg|kilogram|kgm)?/);
+      const h = t.match(/(\d+(?:\.\d+)?)\s*(cm|m)\b/);
+      if(!m || !h) return null;
+      const kg = parseFloat(m[1]);
+      let meters = parseFloat(h[1]);
+      if (h[2]==="cm") meters = meters/100;
+      const bmi = kg/(meters*meters);
+      let cls = (bmi<18.5)?"gầy":(bmi<23)?"bình thường":(bmi<25)?"thừa cân (châu Á)":"béo phì (châu Á)";
+      return { kg, meters, bmi: +bmi.toFixed(1), cls };
+    }
+
+    const deviceTips = [
+      "Lau sạch ngón tay, làm ấm bàn tay (tay lạnh dễ cho kết quả thấp giả).",
+      "Giữ yên ngón tay 20–30 giây, tránh cử động.",
+      "Tránh ánh sáng mạnh chiếu trực tiếp vào cảm biến.",
+      "Kiểm tra pin và vị trí kẹp vừa khít (không lỏng, không quá chặt)."
+    ];
+
+    /* ---------- Knowledge base ---------- */
+    const synonyms = {
+      hr: ["nhip tim","bpm","tim dap","heart rate","tachycardia","bradycardia","nhanh tim","cham tim"],
+      spo2: ["oxy","spo2","do bao hoa","nong do oxy","oxygen","hypoxia"],
+      normal: ["binh thuong","chuan","muc an toan","bao nhieu la"],
+      improve: ["cai thien","tang","giam","lam sao","meo","tips","khac phuc"],
+      symptom: ["dau nguc","kho tho","chong mat","met moi","buon non","ho","sot","dau dau"],
+      thanks: ["cam on","thanks","tam biet","bye","thank you"]
+    };
+
+    const templates = {
+      greet: [
+        "Xin chào 👋! Tôi là bác sĩ ảo. Bạn muốn hỏi về nhịp tim, SpO₂ hay triệu chứng nào?",
+        "Chào bạn! Tôi có thể giúp phân tích nhịp tim/SpO₂ hoặc tư vấn theo triệu chứng của bạn."
+      ],
+      thanks: [
+        "Rất vui được hỗ trợ bạn 🌿. Cần gì cứ gọi tôi nhé!",
+        "Cảm ơn bạn. Chúc bạn nhiều sức khỏe!"
+      ],
+      normalRanges: {
+        hr: [
+          "Nhịp tim lúc nghỉ thường **60–100 bpm** ở người lớn.",
+          "Giới hạn thường gặp: **60–100 bpm** (khi nghỉ ngơi). Vận động/lo âu có thể tăng tạm thời."
+        ],
+        spo2: [
+          "SpO₂ bình thường: **95–100%** (97–99% thường rất tốt).",
+          "Mức SpO₂ an toàn đa số: **≥95%**. Dưới 90% là tình trạng cấp."
+        ]
+      },
+      improveHR: [
+        "Thử thở 4-4-8 (hít 4s, giữ 4s, thở 8s), uống nước, tránh caffeine, nghỉ 5–10 phút.",
+        "Tập thở cơ hoành, thư giãn, ngủ đủ 7–8 giờ, kiểm tra thuốc/caffeine."
+      ],
+      improveSpO2: [
+        "Hít thở chậm sâu, đứng/ ngồi thẳng, ở nơi thoáng khí, đi bộ nhẹ; chú ý bệnh nền.",
+        "Tập thở mím môi, bổ sung sắt nếu thiếu, tránh khói bụi."
+      ],
+      emergency: [
+        "⚠️ Nếu **đau ngực dữ dội, khó thở nặng, SpO₂ < 90%**, hãy gọi **115** ngay.",
+        "Dấu hiệu cấp cứu cần xử trí khẩn: khó thở tăng nhanh, lơ mơ, tím môi/ngón."
+      ]
+    };
+
+    /* ---------- Pattern rules ---------- */
+    const patterns = [
+      { test: q => /\b(chao|xin chao|hello|hi|bat dau|start)\b/.test(norm(q)), run: () => rand(templates.greet) },
+      { test: q => synonyms.thanks.some(w=>norm(q).includes(w)), run: () => rand(templates.thanks) },
+      { test: q => (synonyms.hr.some(w=>norm(q).includes(w))) && (synonyms.normal.some(w=>norm(q).includes(w))), run: () => rand(templates.normalRanges.hr) },
+      { test: q => (synonyms.spo2.some(w=>norm(q).includes(w))) && (synonyms.normal.some(w=>norm(q).includes(w))), run: () => rand(templates.normalRanges.spo2) },
+      { test: q => (synonyms.hr.some(w=>norm(q).includes(w))) && (synonyms.improve.some(w=>norm(q).includes(w))), run: () => rand(templates.improveHR) },
+      { test: q => (synonyms.spo2.some(w=>norm(q).includes(w))) && (synonyms.improve.some(w=>norm(q).includes(w))), run: () => rand(templates.improveSpO2) },
+      { test: q => !!extractBMI(q), run: q => { const r = extractBMI(q); return `BMI ≈ **${r.bmi}** (${r.cls}). Cân nặng: ${r.kg} kg, chiều cao: ${r.meters.toFixed(2)} m. Gợi ý: duy trì vận động, ăn cân bằng.`; } },
+      { test: q => /\b(\d{2,3})\s*bpm\b/.test(norm(q)) || /\bspo2\s*(\d{2,3})\b/.test(norm(q)) || /\b(\d{2,3})\s*%\b/.test(norm(q)),
+        run: q => {
+          const t = norm(q);
+          const age = (t.match(/\b(\d{1,3})\s*tuoi\b/)||[])[1] ? parseInt((t.match(/\b(\d{1,3})\s*tuoi\b/)||[])[1]) : context.patientAge;
+          if (age) context.patientAge = age;
+          const hrm = t.match(/(\d{2,3})\s*bpm/);
+          const spm = t.match(/(spo2\s*)?(\d{2,3})\s*%/);
+          const hrVal = hrm ? parseInt(hrm[1]) : (window.hr || 0);
+          const spVal = spm ? parseInt(spm[2]) : (window.sp || 0);
+
+          const a = analyzeVitals(hrVal, spVal);
+          let txt = `Phân tích nhanh: HR **${hrVal||"--"}** bpm, SpO₂ **${spVal||"--"}**%. ${a.lines.join(" ")}`;
+          if (age && age<18) txt += " Lưu ý: Trẻ em có nhịp tim/SpO₂ biến động nhanh hơn người lớn.";
+          if (a.level==="emergency") txt += " " + rand(templates.emergency);
+          else txt += " " + triageAdvice(a.level);
+          txt += `\n\nMẹo đo tin cậy: ${rand(deviceTips)}`;
+          return txt;
+        } },
+      { test: q => synonyms.symptom.some(w=>fuzzyIncludes(w, q)),
+        run: q => {
+          const t = norm(q);
+          const found = Object.values({
+            chestPain:"đau ngực", shortnessOfBreath:"khó thở", dizziness:"chóng mặt", fatigue:"mệt mỏi",
+            nausea:"buồn nôn", cough:"ho", fever:"sốt", headache:"đau đầu"
+          }).filter(k=>fuzzyIncludes(k, t));
+          if (found.length) context.symptoms = Array.from(new Set([...context.symptoms, ...found]));
+          const a = analyzeVitals(window.hr || 0, window.sp || 0);
+          let base = "Tôi ghi nhận triệu chứng: " + (found.join(", ") || "—");
+          base += ". " + (a.lines[0]||"Hãy cung cấp nhịp tim/SpO₂ để tham chiếu.");
+          if (t.includes("kho tho")) base += " Hãy ngồi thẳng, thở chậm bằng mím môi.";
+          if (a.level==="emergency") base += " " + rand(templates.emergency);
+          else base += " " + triageAdvice(a.level);
+          return base;
+        } }
+    ];
+
+    /* ---------- Mini TF-IDF FAQ matcher ---------- */
+    const faq = [
+      ["cach do spo2 dung", "Làm ấm tay, đeo vừa khít, giữ yên 20–30 giây, tránh ánh sáng trực tiếp, kiểm tra pin thiết bị."],
+      ["spo2 bao nhieu la nguy hiem", "SpO₂ <90% là tình trạng cấp. 90–94% là thấp nhẹ, cần theo dõi và tối ưu tư thế/đo lại."],
+      ["nhip tim cao do dau", "Thường do vận động, stress, caffeine, mất nước; hiếm hơn là cường giáp, rối loạn nhịp."],
+      ["nhip tim thap co sao khong", "Nếu <50 bpm kèm chóng mặt/ngất — đi khám. Người tập luyện tốt có thể thấp sinh lý."],
+      ["meo cai thien oxy", "Thở mím môi/chậm sâu, ở nơi thoáng, đi bộ nhẹ, kiểm tra bệnh nền (thiếu máu, phổi)."],
+      ["vi sao may do sai", "Cử động, tay lạnh, kẹp lỏng/chặt, ánh sáng mạnh, móng tay sơn đậm, pin yếu đều làm sai số."]
+    ];
+    const vocab = new Map();
+    const docs = faq.map(([q,_],i)=>{
+      const tk = tokensOf(q);
+      tk.forEach(w=>vocab.set(w, (vocab.get(w)||0)+1));
+      return tk;
+    });
+    const idf = {};
+    for (const [w,df] of vocab.entries()) idf[w] = Math.log((1+faq.length)/(1+df))+1;
+    function tfidfVec(tks){
+      const tf = {}; tks.forEach(w=>tf[w]=(tf[w]||0)+1);
+      const vec = {}; for (const w in tf) vec[w] = tf[w]*(idf[w]||1); return vec;
+    }
+    function cosine(a,b){
+      let dot=0,na=0,nb=0;
+      const keys = new Set([...Object.keys(a),...Object.keys(b)]);
+      keys.forEach(k=>{ const va=a[k]||0, vb=b[k]||0; dot+=va*vb; na+=va*va; nb+=vb*vb; });
+      return (na&&nb)?(dot/(Math.sqrt(na)*Math.sqrt(nb))):0;
+    }
+    function faqAnswer(q){
+      const qv = tfidfVec(tokensOf(q));
+      let best = {i:-1,score:0};
+      docs.forEach((tk,i)=>{
+        const sc = cosine(qv, tfidfVec(tk));
+        if (sc>best.score) best = {i,score:sc};
+      });
+      return best.score>0.18 ? faq[best.i][1] : null;
+    }
+
+    /* ---------- Engine & UI ---------- */
+    function postProcess(text){
+      let extra = "";
+      if (context.patientAge!==null) {
+        if (context.patientAge<18) extra += " (Lưu ý: Trẻ em có nhịp tim/SpO₂ dao động nhanh hơn người lớn.)";
+        if (context.patientAge>65) extra += " (Lưu ý: Người cao tuổi nên theo dõi định kỳ và khám sức khỏe tổng quát.)";
+      }
+      if (context.patientGender) extra += ` (Ghi nhận giới tính: ${context.patientGender}.)`;
+      return text + (extra?("\n\n"+extra):"");
+    }
+
+    function smartBotReply(msg){
+      const q = msg.trim();
+      if (!q) return "";
+      memory.push(norm(q)); if (memory.length>20) memory.shift();
+
+      for (const p of patterns){
+        if (p.test(q)) {
+          const ans = p.run(q);
+          return postProcess(ans);
+        }
+      }
+
+      if (/(tinh trang|suc khoe|check|kiem tra|chi so|tong quat)/.test(norm(q))){
+        const a = analyzeVitals(window.hr || 0, window.sp || 0);
+        let txt = `Dữ liệu hiện tại: HR **${(window.hr || "--")}** bpm, SpO₂ **${(window.sp || "--")}**%. ${a.lines.join(" ")}`;
+        if (a.level==="emergency") txt += " " + rand(templates.emergency);
+        else txt += " " + triageAdvice(a.level);
+        return postProcess(txt);
+      }
+
+      const f = faqAnswer(q);
+      if (f) return postProcess(f);
+
+      return postProcess("Tôi chưa hiểu rõ câu hỏi. Bạn có thể nêu rõ **triệu chứng**, hoặc cung cấp số đo kiểu “**HR 110 bpm, SpO₂ 93%**” để tôi phân tích ngay. Ví dụ: *“Tôi 30 tuổi, HR 110 có bình thường không?”*");
+    }
+
+    function updateSuggestions(){
+      const suggestionList = [
+        "Nhịp tim bao nhiêu là bình thường?",
+        "SpO₂ bao nhiêu là bình thường?",
+        "Tôi 30 tuổi, nhịp tim 110 có bình thường?",
+        "Cách cải thiện nồng độ oxy trong máu?",
+        "Tôi bị khó thở và chóng mặt — phải làm sao?",
+        "Máy đo SpO₂ cho kết quả thấp — xử lý thế nào?"
+      ];
+      suggestionsEl.innerHTML = "";
+      suggestionList.slice(0,5).forEach(s=>{
+        const btn=document.createElement("button");
+        btn.className="suggestion-btn"; btn.textContent=s;
+        btn.onclick=()=>{ input.value=s; sendMessage(); };
+        suggestionsEl.appendChild(btn);
+      });
+    }
+
+    function appendMsg(sender, text){
+      const div = document.createElement("div");
+      div.className = "msg " + sender;
+      div.innerText = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function sendMessage(){
+      const text = input.value.trim();
+      if(!text) return;
+      appendMsg("user", text);
+      input.value = "";
+
+      // cập nhật context cơ bản
+      const t = norm(text);
+      const age = (t.match(/\b(\d{1,3})\s*tuoi\b/)||[])[1];
+      if (age) context.patientAge = clamp(parseInt(age),1,120);
+      if (t.includes("toi la nam")||t.includes("toi la con trai")||t.includes("toi la nam gioi")) context.patientGender="nam";
+      if (t.includes("toi la nu")||t.includes("toi la con gai")||t.includes("toi la nu gioi")) context.patientGender="nữ";
+
+      const reply = smartBotReply(text);
+      setTimeout(()=>appendMsg("ai", reply), 250);
+      updateSuggestions();
+    }
+
+    function pasteCurrent(){
+      const hr = window.hr ? `${window.hr}` : "--";
+      const sp = window.sp ? `${window.sp}` : "--";
+      input.value = `HR ${hr} bpm, SpO₂ ${sp}%`;
+    }
+
+    input.addEventListener("keypress", e => { if (e.key === "Enter") sendMessage(); });
+    updateSuggestions();
+  </script>
+</body>
+</html>
